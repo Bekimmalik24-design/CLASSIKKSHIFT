@@ -1,0 +1,224 @@
+
+using UnityEngine;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+
+public enum GameState { Idle, Running, Morphing, Obstacle }
+public enum BoostType { Kinetic, Phase, Gravity }
+
+[Serializable]
+public struct CharacterProfile
+{
+    public string name;
+    public string catchphrase;
+    public string audioEventPath;
+}
+
+public class ClassikkShiftMaster : MonoBehaviour
+{
+    [Header("Characters")]
+    public List<CharacterProfile> characters = new();
+    public CharacterProfile CurrentCharacter { get; private set; }
+
+    [Header("State")]
+    public GameState CurrentState { get; private set; } = GameState.Idle;
+    public bool CanControl => CurrentState == GameState.Running;
+
+    [Header("World Morph")]
+    public Material worldMaterial;
+    [Range(0, 1)] public float morphIntensity;
+    public float morphDuration = 1.5f;
+
+    [Header("Boost System")]
+    public float kineticSurge = 1f;
+    public float phaseAnchor = 1f;
+    public float gravityFocus = 1f;
+    public float boostDuration = 2f;
+    public float boostCooldown = 3f;
+
+    public float SpeedMultiplier { get; private set; } = 1f;
+    public float GravityMultiplier { get; private set; } = 1f;
+    public bool IsPhasing { get; private set; }
+
+    [Header("Obstacle")]
+    public float obstacleReactionTime = 0.8f;
+
+    public event Action<GameState> OnStateChanged;
+    public event Action<CharacterProfile> OnCharacterChanged;
+    public event Action<BoostType> OnBoostActivated;
+
+    private Coroutine actionRoutine;
+    private Coroutine boostRoutine;
+    private float nextBoostTime;
+
+    private void Awake()
+    {
+        if (!SelectCharacter("Vlado") &&
+            characters != null && characters.Count > 0)
+        {
+            SelectCharacter(characters[0].name);
+        }
+    }
+
+    public bool SelectCharacter(string characterName)
+    {
+        if (characters == null) return false;
+
+        foreach (var character in characters)
+        {
+            if (string.Equals(
+                character.name,
+                characterName,
+                StringComparison.OrdinalIgnoreCase))
+            {
+                CurrentCharacter = character;
+                OnCharacterChanged?.Invoke(character);
+                Debug.Log("Character selected: " + character.name);
+                return true;
+            }
+        }
+
+        Debug.LogWarning("Character not found: " + characterName);
+        return false;
+    }
+
+    private void SetState(GameState state)
+    {
+        if (CurrentState == state) return;
+
+        CurrentState = state;
+        OnStateChanged?.Invoke(state);
+    }
+
+    public void StartRunning()
+    {
+        if (CurrentState == GameState.Idle)
+            SetState(GameState.Running);
+    }
+
+    public void ProcessInput(bool isRunning, bool activateBoost)
+    {
+        if (CurrentState == GameState.Idle && isRunning)
+            StartRunning();
+
+        if (activateBoost && CanControl)
+            ActivateBoost(BoostType.Kinetic);
+    }
+
+    public bool ActivateBoost(BoostType type)
+    {
+        if (!CanControl || Time.time < nextBoostTime)
+            return false;
+
+        nextBoostTime = Time.time + boostCooldown;
+
+        if (boostRoutine != null)
+            StopCoroutine(boostRoutine);
+
+        boostRoutine = StartCoroutine(BoostSequence(type));
+
+        OnBoostActivated?.Invoke(type);
+        return true;
+    }
+
+    private IEnumerator BoostSequence(BoostType type)
+    {
+        switch (type)
+        {
+            case BoostType.Kinetic:
+                SpeedMultiplier = kineticSurge;
+                break;
+
+            case BoostType.Phase:
+                IsPhasing = true;
+                break;
+
+            case BoostType.Gravity:
+                GravityMultiplier = gravityFocus;
+                break;
+        }
+
+        yield return new WaitForSeconds(boostDuration);
+
+        SpeedMultiplier = 1f;
+        GravityMultiplier = 1f;
+        IsPhasing = false;
+
+        boostRoutine = null;
+    }
+
+    public void TriggerWorldMorph(float targetIntensity)
+    {
+        if (actionRoutine != null)
+            StopCoroutine(actionRoutine);
+
+        actionRoutine = StartCoroutine(
+            MorphSequence(Mathf.Clamp01(targetIntensity)));
+    }
+
+    private IEnumerator MorphSequence(float target)
+    {
+        SetState(GameState.Morphing);
+
+        float start = morphIntensity;
+        float elapsed = 0f;
+
+        while (elapsed < morphDuration)
+        {
+            elapsed += Time.deltaTime;
+
+            float t = Mathf.SmoothStep(
+                0f, 1f, elapsed / morphDuration);
+
+            morphIntensity = Mathf.Lerp(start, target, t);
+
+            if (worldMaterial != null)
+                worldMaterial.SetFloat(
+                    "_MorphIntensity", morphIntensity);
+
+            yield return null;
+        }
+
+        morphIntensity = target;
+        SetState(GameState.Running);
+        actionRoutine = null;
+    }
+
+    public void TriggerObstacleEvent()
+    {
+        if (!CanControl) return;
+
+        actionRoutine = StartCoroutine(ObstacleSequence());
+    }
+
+    private IEnumerator ObstacleSequence()
+    {
+        SetState(GameState.Obstacle);
+
+        DispatchAudio(CurrentCharacter.audioEventPath);
+
+        yield return new WaitForSeconds(obstacleReactionTime);
+
+        SetState(GameState.Running);
+        actionRoutine = null;
+    }
+
+    private void DispatchAudio(string eventPath)
+    {
+        if (string.IsNullOrEmpty(eventPath)) return;
+
+        Debug.Log("Audio Event: " + eventPath);
+
+        // Hier FMOD oder Wwise integrieren.
+    }
+
+    private void OnDisable()
+    {
+        if (actionRoutine != null)
+            StopCoroutine(actionRoutine);
+
+        if (boostRoutine != null)
+            StopCoroutine(boostRoutine);
+    }
+}
